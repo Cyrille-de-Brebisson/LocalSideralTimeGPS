@@ -6,8 +6,7 @@
 int const gpsPin= 4;
 int gpsGetData(char *b, int size) { 
     int r= uart_read_bytes(UART_NUM_1, b, size, 10);
-    b[r]= 0;
-    printf("%s", b);
+    //b[r]= 0; printf("%s", b);
     return r;
 }
 bool gpsBegin()
@@ -98,7 +97,7 @@ namespace CGPS {
                     if (!skipComa(l,le)) goto next; // skip 1 , and then read 4544.97320,N,00450.24199,E,1,07,1.1,152.8,M,50.2,M,,*46 where 152 is the altitude...
                     latitude= readAngle(l,2, latitudetxt); if (!skipComa(l,le)) goto next; if (*l!='N') latitude= -latitude;
                     if (!skipComa(l,le)) goto next;
-                    longitude= readAngle(l,3, longitudetxt); if (!skipComa(l,le)) goto next; if (*l=='E') longitude= -longitude;
+                    longitude= readAngle(l,3, longitudetxt); if (!skipComa(l,le)) goto next; if (*l=='W') longitude= -longitude;
                     for (int i=0; i<4; i++) if (!skipComa(l,le)) goto next; // skip 4 commas...
                     if (*l<'0' || *l>'9') goto next;
                     altitude= 0; while (*l>='0' && *l<='9') altitude= altitude*10+*l++-'0';
@@ -222,6 +221,57 @@ void mainTask(void*)
     }
 }
 
+#include "lwip/sockets.h"
+
+#define DNS_PORT 53
+#define ESP_AP_IP "192.168.4.1"
+void dns_server_task(void *) 
+{
+    uint8_t data[512];
+    struct sockaddr_in dest_addr;
+    dest_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    dest_addr.sin_family = AF_INET;
+    dest_addr.sin_port = htons(DNS_PORT);
+
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
+    bind(sock, (struct sockaddr *)&dest_addr, sizeof(dest_addr));
+
+    printf("DNS Server listening on port %d\r\n", DNS_PORT);
+
+    while (1) 
+    {
+        struct sockaddr_in source_addr; socklen_t socklen = sizeof(source_addr);
+        int len = recvfrom(sock, data, sizeof(data), 0, (struct sockaddr *)&source_addr, &socklen);
+
+        if (len > 12) { // Minimum DNS header length
+            printf("DNS reply\r\n");
+
+            // We modify the DNS header in-place to create a response
+            data[2] |= 0x80; // Set QR bit (Response)
+            data[3] |= 0x80; // Set RA bit (Recursion Available)
+            data[7] = 1;     // Set Answer Count to 1
+
+            // Move to the end of the question section
+            int pos = 12;
+            while (data[pos] != 0 && pos < len) pos += data[pos] + 1;
+            pos += 5; // Skip Null byte, Type, and Class
+
+            // Append Answer: Name (Pointer to offset 12), Type A, Class IN, TTL 60s, Length 4
+            uint8_t answer[] = {0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x04};
+            memcpy(&data[pos], answer, sizeof(answer));
+            pos += sizeof(answer);
+
+            // Append the ESP32 IP address
+            uint32_t ip = inet_addr(ESP_AP_IP);
+            memcpy(&data[pos], &ip, 4);
+            pos += 4;
+
+            sendto(sock, data, pos, 0, (struct sockaddr *)&source_addr, sizeof(source_addr));
+        }
+        vTaskDelay(pdMS_TO_TICKS(10)); 
+    }
+}
+
 NetworkServer server(80);
 
 void setup() 
@@ -230,6 +280,7 @@ void setup()
   xTaskCreate(mainTask, "main", 4096, NULL, 2, NULL);
   WiFi.softAP("GpsSideral"); // , "abcdefg");
   server.begin();
+  xTaskCreate(dns_server_task, "dns", 4096, NULL, 2, NULL);
 }
 
 

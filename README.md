@@ -5,7 +5,8 @@ Build around an esp32-C3 super mini, a GPS module and 2 segmented displays.
 
 PCB available here: https://oshwlab.com/cyrille.de.brebisson/local-sideral-time
 
-The source code is using the arduino system.
+The source code v1 is using the arduino system.
+source code v2 is using esp-idf... it is more up to date
 
 parts:
 NEO-6M GPS module: https://fr.aliexpress.com/item/1005006495592091.html
